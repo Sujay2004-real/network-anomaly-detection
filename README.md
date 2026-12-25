@@ -1,84 +1,72 @@
-# Network Traffic Anomaly Detection using Machine Learning
+# Network Traffic Anomaly Detection
 
-A machine learning-powered intrusion detection system (IDS) proof of concept. The system learns normal network behavior using unsupervised machine learning (Isolation Forest) on baseline benign network flows, and detects common anomalies (such as Port Scanning and DDoS attacks) in real-time.
+A proof-of-concept intrusion detector. An Isolation Forest learns what normal network flows look like, and a Flask dashboard shows flows that differ from them. It can replay the CIC-IDS2017 dataset or sniff live traffic.
 
-## Features
-- **Offline Training**: Learn normal traffic patterns using standard baseline data.
-- **Unsupervised Anomaly Detection**: Employs an Isolation Forest model to isolate anomalies without needing labeled training data.
-- **Realistic Dataset Playback**: Streams network flow records from the **CIC-IDS2017** dataset to simulate normal, PortScan, and DDoS behaviors.
-- **Interactive Security Dashboard**: Real-time Streamlit dashboard showing:
-  - System threat level & alert indicators.
-  - Interactive packet rates & anomaly counts (Plotly).
-  - Categorized alert logs with classification type, source/destination IPs, ports, and confidence score.
-  - Controls to switch live simulation traffic profiles on-the-fly.
+## How it works
 
----
+1. `train.py` fits a scaler and an Isolation Forest on Monday's traffic, which contains no attacks. It uses 13 flow features, log-transformed and scaled.
+2. `detect.py` scores flows from the dataset or a network interface.
+3. Batch-level rules in `capture/simulator.py` add port scan and flood alerts, because single flows from these attacks often look normal.
+4. `app.py` serves the dashboard and starts or stops `detect.py`.
 
-## Directory Structure
-```text
-network-anomaly-detection/
-│
-├── data/
-│     ├── live_status.json      # Inter-process status exchange
-│     ├── history.json          # Recent stats cache
-│     └── alerts.json           # Live alerts feed
-│
-├── capture/
-│     ├── __init__.py
-│     └── simulator.py          # Real-time traffic simulation thread
-│
-├── features/
-│     ├── __init__.py
-│     └── extractor.py          # Scapy-to-flow feature aggregation
-│
-├── models/
-│     ├── __init__.py
-│     ├── detector.py           # Isolation Forest model wrapper
-│     └── saved_model/          # Serialized scikit-learn artifacts
-│
-├── app/
-│     └── dashboard.py          # Streamlit user interface
-│
-├── train.py                    # Script to train Isolation Forest on Monday normal traffic
-├── detect.py                   # Script to run the detection pipeline in the background
-├── requirements.txt            # System dependencies
-└── README.md                   # This guide
-```
+## Setup
 
----
+Requires Python 3.11 or later.
 
-## Getting Started
-
-### 1. Prerequisite: Dataset Download
-The dataset is downloaded and cached locally on your machine at:
-`C:\Users\sujay\.cache\kagglehub\datasets\chethuhn\network-intrusion-dataset\versions\1`
-
-### 2. Install Dependencies
-Ensure you have installed the required python packages:
 ```bash
+git clone https://github.com/Sujay2004-real/network-anomaly-detection.git
+cd network-anomaly-detection
 pip install -r requirements.txt
 ```
 
-### 3. Train the Anomaly Detector
-Train the Isolation Forest model on Monday's normal/benign traffic:
-```bash
-python train.py --sample-size 50000
+Download the [CIC-IDS2017 CSV files](https://www.kaggle.com/datasets/chethuhn/network-intrusion-dataset) and put them in `data/cicids2017/`. To keep them elsewhere, set `CICIDS_DIR`:
+
+```powershell
+$env:CICIDS_DIR = "D:\datasets\cicids2017"
 ```
-This will fit the scaler and model, evaluate them on the training baseline (which should label ~98% of baseline traffic as normal, matching the contamination threshold of 0.02), and save the model under `models/saved_model`.
 
-### 4. Launch the Dashboard
-Run the Streamlit web dashboard:
 ```bash
-streamlit run app/dashboard.py
+export CICIDS_DIR=/path/to/cicids2017
 ```
-This will open the dashboard in your web browser (usually at `http://localhost:8501`).
 
----
+## Run
 
-## How to Test and Run the Demo
-1. Open the Dashboard in your browser.
-2. In the sidebar controls, click **Start Detection Pipeline**. This will launch the background detector process (`detect.py`) automatically.
-3. Observe the dashboard in **Normal** simulation mode. The threat status should show as **SAFE** (green), with a low anomaly ratio.
-4. Toggle the radio buttons in the sidebar:
-   - Select **PortScan**: The simulator will inject Port Scan flows from Tuesday/Friday CSV files. The model will flag the port scan events, the threat level will rise to **CRITICAL ATTACK** (red), and the security log will output alert records specifying "Potential Port Scan" and the attacking source IP.
-   - Select **DDoS**: The simulator will inject DDoS flows from Friday's CSV file. The packet rate will spike dramatically (Plotly chart), and the model will trigger alert entries indicating "Potential DDoS / SYN Flood".
+```bash
+python train.py      # train and save the model
+python evaluate.py   # measure it on labelled attack traffic
+python app.py        # dashboard at http://127.0.0.1:8501
+```
+
+Live sniffing needs [Npcap](https://npcap.com) on Windows, or root privileges on Linux. Only monitor networks you are authorized to monitor.
+
+The dashboard has no login, so it listens on this computer only. Setting `FLASK_HOST=0.0.0.0` exposes it to your network.
+
+## Results
+
+The model was trained on all 529,918 Monday flows and tested on the other seven CSV files. These figures are for the model alone, without the batch-level rules.
+
+| Metric | Value |
+| --- | --- |
+| Precision | 0.649 |
+| Recall | 0.188 |
+| False positive rate | 0.033 |
+
+| Traffic | Flows | Flagged |
+| --- | --- | --- |
+| Benign | 1,743,179 | 3.26% |
+| DoS Hulk | 231,073 | 34.92% |
+| Port scan | 158,930 | 0.88% |
+| DDoS | 128,027 | 14.04% |
+| DoS Slowhttptest | 5,499 | 61.70% |
+| DoS slowloris | 5,796 | 22.45% |
+
+Run `python evaluate.py` for every attack type.
+
+## Known limitations
+
+- The model misses most attacks. Port scan flows, scored one at a time, look almost the same as normal traffic.
+- In dataset playback, the port scan rule can flag every batch, including normal traffic. Playback picks unrelated flows at random, so a batch has many different ports. Playback alerts are therefore not evidence of accuracy.
+
+## License
+
+[MIT](LICENSE)
