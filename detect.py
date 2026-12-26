@@ -2,13 +2,14 @@ import os
 import argparse
 import sys
 from capture.simulator import TrafficSimulator
+from config import DATASET_DIR
 
 def main():
     parser = argparse.ArgumentParser(description="Run live network anomaly detection pipeline (playback simulator mode).")
     parser.add_argument(
         "--dataset-dir", 
         type=str, 
-        default=r"C:\Users\sujay\.cache\kagglehub\datasets\chethuhn\network-intrusion-dataset\versions\1",
+        default=DATASET_DIR,
         help="Path to the directory containing CIC-IDS2017 CSV files"
     )
     parser.add_argument(

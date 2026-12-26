@@ -6,11 +6,12 @@ import random
 import numpy as np
 import pandas as pd
 from datetime import datetime
+from config import DATA_DIR
 from models.detector import AnomalyDetector, FEATURE_COLS
 
-STATUS_FILE = r"C:\Users\sujay\.gemini\antigravity\scratch\network-anomaly-detection\data\live_status.json"
-HISTORY_FILE = r"C:\Users\sujay\.gemini\antigravity\scratch\network-anomaly-detection\data\history.json"
-ALERTS_FILE = r"C:\Users\sujay\.gemini\antigravity\scratch\network-anomaly-detection\data\alerts.json"
+STATUS_FILE = str(DATA_DIR / "live_status.json")
+HISTORY_FILE = str(DATA_DIR / "history.json")
+ALERTS_FILE = str(DATA_DIR / "alerts.json")
 
 def robust_read_json(file_path, retries=5, delay=0.05, default=None):
     for i in range(retries):
@@ -84,7 +85,7 @@ class TrafficSimulator:
         }
         
         for key, (f_name, target_label) in files_to_load.items():
-            f_path = os.path.join(r"C:\Users\sujay\.cache\kagglehub\datasets\chethuhn\network-intrusion-dataset\versions\1", f_name)
+            f_path = os.path.join(self.dataset_dir, f_name)
             if os.path.exists(f_path):
                 try:
                     print(f"Loading playback samples from {f_name}...")
