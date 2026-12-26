@@ -16,7 +16,7 @@ def main():
         "--model-dir", 
         type=str, 
         default=None, 
-        help="Path to model directory containing trained isolation_forest.joblib and scaler.joblib"
+        help="Path to model directory containing trained gaussian_mixture.joblib and scaler.joblib"
     )
     parser.add_argument(
         "--mode",
