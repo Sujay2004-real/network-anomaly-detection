@@ -6,11 +6,12 @@ import random
 import numpy as np
 import pandas as pd
 from datetime import datetime
+from config import DATA_DIR
 from models.detector import AnomalyDetector, FEATURE_COLS
 
-STATUS_FILE = r"C:\Users\sujay\.gemini\antigravity\scratch\network-anomaly-detection\data\live_status.json"
-HISTORY_FILE = r"C:\Users\sujay\.gemini\antigravity\scratch\network-anomaly-detection\data\history.json"
-ALERTS_FILE = r"C:\Users\sujay\.gemini\antigravity\scratch\network-anomaly-detection\data\alerts.json"
+STATUS_FILE = str(DATA_DIR / "live_status.json")
+HISTORY_FILE = str(DATA_DIR / "history.json")
+ALERTS_FILE = str(DATA_DIR / "alerts.json")
 
 def robust_read_json(file_path, retries=5, delay=0.05, default=None):
     for i in range(retries):
@@ -84,7 +85,7 @@ class TrafficSimulator:
         }
         
         for key, (f_name, target_label) in files_to_load.items():
-            f_path = os.path.join(r"C:\Users\sujay\.cache\kagglehub\datasets\chethuhn\network-intrusion-dataset\versions\1", f_name)
+            f_path = os.path.join(self.dataset_dir, f_name)
             if os.path.exists(f_path):
                 try:
                     print(f"Loading playback samples from {f_name}...")
@@ -259,7 +260,7 @@ class TrafficSimulator:
 
         Tools like hping3 --flood generate thousands of tiny 1-packet SYN
         flows per second.  Each individual flow looks benign to the
-        Isolation Forest (low packet count, low byte count).  This method
+        model (low packet count, low byte count).  This method
         inspects the *aggregate* batch statistics and flags every flow in
         the batch as anomalous when the pattern matches a volumetric flood.
 
@@ -289,12 +290,18 @@ class TrafficSimulator:
         total_pkts = int(df_eval['Total Fwd Packets'].sum() + df_eval['Total Backward Packets'].sum())
         syn_only_flows = int(((df_eval['SYN Flag Count'] > 0) & (df_eval['ACK Flag Count'] == 0)).sum())
         one_pkt_flows = int((df_eval['Total Fwd Packets'] + df_eval['Total Backward Packets'] <= 2).sum())
-        unique_ports = int(df_eval['Destination Port'].nunique())
-        unique_dst_ips = int(df_eval.get('dst_ip', pd.Series()).nunique())
 
-        # Heuristic 0: high number of unique destination ports/IPs hit rapidly is a fast port scan or sweep
-        if total_flows >= 15 and ((unique_ports / total_flows) > 0.15 or (unique_dst_ips / total_flows) > 0.15):
-            return True, "Potential Port Scan"
+        # Heuristic 0: one source sending tiny TCP probes to many ports on a
+        # host (port scan), or to the same port on many hosts (sweep)
+        probes = df_eval[
+            (df_eval['SYN Flag Count'] > 0)
+            & (df_eval['Total Fwd Packets'] + df_eval['Total Backward Packets'] <= 4)
+        ]
+        if len(probes) >= 15 and {'src_ip', 'dst_ip'} <= set(probes.columns):
+            ports_per_host = probes.groupby(['src_ip', 'dst_ip'])['Destination Port'].nunique().max()
+            hosts_per_port = probes.groupby(['src_ip', 'Destination Port'])['dst_ip'].nunique().max()
+            if max(ports_per_host, hosts_per_port) >= 15:
+                return True, "Potential Port Scan"
 
         # Heuristic 1: lots of SYN-only (no ACK) single-packet flows
         if total_flows >= 50 and syn_only_flows / total_flows > 0.6:
@@ -394,7 +401,11 @@ class TrafficSimulator:
                             scores.append(0.2)
 
             # 2b. Aggregate flood detection (catches hping3-style attacks)
-            is_flood, flood_label = self._detect_aggregate_flood(df_batch)
+            # Playback batches are unrelated flows picked at random, so rules
+            # about a time window only make sense for live traffic.
+            is_flood, flood_label = False, ""
+            if self.mode == "live":
+                is_flood, flood_label = self._detect_aggregate_flood(df_batch)
             if is_flood and len(predictions) > 0:
                 print(f"[WARNING] Aggregate flood detected: {flood_label} ({len(df_batch)} flows in batch)")
                 # Override every prediction in the batch to anomaly
@@ -446,10 +457,11 @@ class TrafficSimulator:
                     else:
                         anomaly_type = "Suspicious Connection"
                         
-                    # Coordinated Detection Filtering
-                    if self.active_mode == "PortScan" and "Port Scan" not in anomaly_type:
+                    # Coordinated Detection Filtering (live only: in playback every
+                    # detection counts, whatever type was guessed for it)
+                    if self.mode == "live" and self.active_mode == "PortScan" and "Port Scan" not in anomaly_type:
                         continue
-                    if self.active_mode == "DDoS" and "DDoS" not in anomaly_type and "Flood" not in anomaly_type:
+                    if self.mode == "live" and self.active_mode == "DDoS" and "DDoS" not in anomaly_type and "Flood" not in anomaly_type:
                         continue
                         
                     filtered_anomalies_count += 1

@@ -257,4 +257,5 @@ def api_clear_history():
     return jsonify({"success": True})
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', debug=True, use_reloader=False, port=8501)
+    # Local only by default. Never enable debug mode on a shared network.
+    app.run(host=os.environ.get('FLASK_HOST', '127.0.0.1'), port=8501)

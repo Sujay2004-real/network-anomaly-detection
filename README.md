@@ -1,84 +1,82 @@
-# Network Traffic Anomaly Detection using Machine Learning
+# Network Traffic Anomaly Detection
 
-A machine learning-powered intrusion detection system (IDS) proof of concept. The system learns normal network behavior using unsupervised machine learning (Isolation Forest) on baseline benign network flows, and detects common anomalies (such as Port Scanning and DDoS attacks) in real-time.
+A proof-of-concept intrusion detector. A Gaussian mixture model learns what normal network flows look like, and a Flask dashboard shows flows that differ from them. It can replay the CIC-IDS2017 dataset or sniff live traffic.
 
-## Features
-- **Offline Training**: Learn normal traffic patterns using standard baseline data.
-- **Unsupervised Anomaly Detection**: Employs an Isolation Forest model to isolate anomalies without needing labeled training data.
-- **Realistic Dataset Playback**: Streams network flow records from the **CIC-IDS2017** dataset to simulate normal, PortScan, and DDoS behaviors.
-- **Interactive Security Dashboard**: Real-time Streamlit dashboard showing:
-  - System threat level & alert indicators.
-  - Interactive packet rates & anomaly counts (Plotly).
-  - Categorized alert logs with classification type, source/destination IPs, ports, and confidence score.
-  - Controls to switch live simulation traffic profiles on-the-fly.
+## How it works
 
----
+1. `train.py` fits a scaler and a 24-component Gaussian mixture on 40,000 of Monday's flows, which contain no attacks. It uses 13 log-transformed flow features. The alert threshold comes from the remaining Monday flows: the least likely 2% count as anomalous.
+2. `detect.py` scores flows from the dataset or a network interface.
+3. For live traffic, batch-level rules in `capture/simulator.py` add port scan and flood alerts. Playback shows the model's own detections only.
+4. `app.py` serves the dashboard and starts or stops `detect.py`.
 
-## Directory Structure
-```text
-network-anomaly-detection/
-│
-├── data/
-│     ├── live_status.json      # Inter-process status exchange
-│     ├── history.json          # Recent stats cache
-│     └── alerts.json           # Live alerts feed
-│
-├── capture/
-│     ├── __init__.py
-│     └── simulator.py          # Real-time traffic simulation thread
-│
-├── features/
-│     ├── __init__.py
-│     └── extractor.py          # Scapy-to-flow feature aggregation
-│
-├── models/
-│     ├── __init__.py
-│     ├── detector.py           # Isolation Forest model wrapper
-│     └── saved_model/          # Serialized scikit-learn artifacts
-│
-├── app/
-│     └── dashboard.py          # Streamlit user interface
-│
-├── train.py                    # Script to train Isolation Forest on Monday normal traffic
-├── detect.py                   # Script to run the detection pipeline in the background
-├── requirements.txt            # System dependencies
-└── README.md                   # This guide
-```
+## Setup
 
----
+Requires Python 3.11 or later.
 
-## Getting Started
-
-### 1. Prerequisite: Dataset Download
-The dataset is downloaded and cached locally on your machine at:
-`C:\Users\sujay\.cache\kagglehub\datasets\chethuhn\network-intrusion-dataset\versions\1`
-
-### 2. Install Dependencies
-Ensure you have installed the required python packages:
 ```bash
+git clone https://github.com/Sujay2004-real/network-anomaly-detection.git
+cd network-anomaly-detection
 pip install -r requirements.txt
 ```
 
-### 3. Train the Anomaly Detector
-Train the Isolation Forest model on Monday's normal/benign traffic:
-```bash
-python train.py --sample-size 50000
+Download the [CIC-IDS2017 CSV files](https://www.kaggle.com/datasets/chethuhn/network-intrusion-dataset) and put them in `data/cicids2017/`. To keep them elsewhere, set `CICIDS_DIR`:
+
+```powershell
+$env:CICIDS_DIR = "D:\datasets\cicids2017"
 ```
-This will fit the scaler and model, evaluate them on the training baseline (which should label ~98% of baseline traffic as normal, matching the contamination threshold of 0.02), and save the model under `models/saved_model`.
 
-### 4. Launch the Dashboard
-Run the Streamlit web dashboard:
 ```bash
-streamlit run app/dashboard.py
+export CICIDS_DIR=/path/to/cicids2017
 ```
-This will open the dashboard in your web browser (usually at `http://localhost:8501`).
 
----
+## Run
 
-## How to Test and Run the Demo
-1. Open the Dashboard in your browser.
-2. In the sidebar controls, click **Start Detection Pipeline**. This will launch the background detector process (`detect.py`) automatically.
-3. Observe the dashboard in **Normal** simulation mode. The threat status should show as **SAFE** (green), with a low anomaly ratio.
-4. Toggle the radio buttons in the sidebar:
-   - Select **PortScan**: The simulator will inject Port Scan flows from Tuesday/Friday CSV files. The model will flag the port scan events, the threat level will rise to **CRITICAL ATTACK** (red), and the security log will output alert records specifying "Potential Port Scan" and the attacking source IP.
-   - Select **DDoS**: The simulator will inject DDoS flows from Friday's CSV file. The packet rate will spike dramatically (Plotly chart), and the model will trigger alert entries indicating "Potential DDoS / SYN Flood".
+```bash
+python train.py      # train and save the model
+python evaluate.py   # measure it on labelled attack traffic
+python app.py        # dashboard at http://127.0.0.1:8501
+python -m unittest discover -s tests -t .
+```
+
+Live sniffing needs [Npcap](https://npcap.com) on Windows, or root privileges on Linux. Only monitor networks you are authorized to monitor.
+
+The dashboard has no login, so it listens on this computer only. Setting `FLASK_HOST=0.0.0.0` exposes it to your network.
+
+## Results
+
+The model was chosen using Tuesday and Wednesday. Thursday and Friday were only used for the final test. The figures cover the model alone, compared with the Isolation Forest used before.
+
+| Unseen days (Thursday, Friday) | Isolation Forest | Gaussian mixture |
+| --- | --- | --- |
+| Recall | 0.067 | **0.854** |
+| Precision | 0.380 | **0.690** |
+| False positive rate | **0.037** | 0.128 |
+
+| Validation days (Tuesday, Wednesday) | Isolation Forest | Gaussian mixture |
+| --- | --- | --- |
+| Recall | 0.320 | **0.615** |
+| Precision | 0.773 | **0.810** |
+| False positive rate | **0.029** | 0.044 |
+
+| Attack | Flows | Caught |
+| --- | --- | --- |
+| Port scan | 158,930 | 99.92% |
+| DDoS | 128,027 | 69.16% |
+| DoS Hulk | 231,073 | 63.72% |
+| FTP brute force | 7,938 | 81.12% |
+| SSH brute force | 5,897 | 0.61% |
+| DoS GoldenEye | 10,293 | 4.95% |
+| Web brute force | 1,507 | 4.71% |
+
+Run `python evaluate.py` for every attack type.
+
+## Known limitations
+
+- More false alarms than before. They are concentrated in the DDoS file (about 29% of benign flows) and the Infiltration file (about 24%), and stay between 2% and 5% in the other five. In the DDoS file, many flagged "benign" flows have the same 11.6 KB payload as the attacked site's replies, so they are probably attack traffic with a benign label. The Infiltration rise is not fully explained.
+- SSH and web attacks, and DoS GoldenEye, are mostly missed. Their individual flows look like normal traffic.
+- Recall is dominated by port scans and DDoS, which make up most attack flows.
+- The model is trained on dataset flows. Live capture measures some features differently, and its accuracy has not been measured.
+
+## License
+
+[MIT](LICENSE)

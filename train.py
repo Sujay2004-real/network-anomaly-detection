@@ -2,14 +2,15 @@ import os
 import argparse
 import pandas as pd
 import numpy as np
-from models.detector import AnomalyDetector
+from config import DATASET_DIR
+from models.detector import FEATURE_COLS, AnomalyDetector
 
 def main():
     parser = argparse.ArgumentParser(description="Train network anomaly detection model.")
     parser.add_argument(
         "--dataset-dir", 
         type=str, 
-        default=r"C:\Users\sujay\.cache\kagglehub\datasets\chethuhn\network-intrusion-dataset\versions\1",
+        default=DATASET_DIR,
         help="Path to the directory containing CIC-IDS2017 CSV files"
     )
     parser.add_argument(
@@ -39,7 +40,7 @@ def main():
     chunks = []
     chunksize = 50000
     total_loaded = 0
-    for chunk in pd.read_csv(monday_file, chunksize=chunksize):
+    for chunk in pd.read_csv(monday_file, chunksize=chunksize, usecols=lambda c: c.strip() in FEATURE_COLS):
         chunks.append(chunk)
         total_loaded += len(chunk)
         if total_loaded >= args.sample_size:

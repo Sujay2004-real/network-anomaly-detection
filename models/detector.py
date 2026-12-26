@@ -2,7 +2,7 @@ import os
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import IsolationForest
+from sklearn.mixture import GaussianMixture
 from sklearn.preprocessing import StandardScaler
 
 # Define the set of features we will use for training and inference
@@ -23,15 +23,25 @@ FEATURE_COLS = [
 ]
 
 class AnomalyDetector:
-    def __init__(self, contamination=0.02, random_state=42):
+    """Gaussian mixture trained on normal flows only.
+
+    A flow is anomalous when it is less likely than `contamination` of the
+    normal flows held back from training.
+    """
+
+    def __init__(self, contamination=0.02, random_state=42, n_components=24, fit_rows=40000):
         self.contamination = contamination
         self.random_state = random_state
+        self.fit_rows = fit_rows
         self.scaler = StandardScaler()
-        self.model = IsolationForest(
-            contamination=self.contamination,
-            random_state=self.random_state,
-            n_jobs=-1
+        self.model = GaussianMixture(
+            n_components=n_components,
+            reg_covar=1e-3,
+            max_iter=60,
+            random_state=random_state
         )
+        self.threshold = None
+        self.score_scale = None
         self.is_trained = False
 
     def clean_data(self, df):
@@ -59,15 +69,21 @@ class AnomalyDetector:
         return df_features
 
     def train(self, df):
-        """Cleans, scales, and trains the Isolation Forest model on baseline data."""
+        """Fits the mixture on part of the baseline data and sets the threshold on the rest."""
         print("Cleaning training data...")
-        X = self.clean_data(df)
+        X = self.clean_data(df).to_numpy()
+        order = np.random.default_rng(self.random_state).permutation(len(X))
+        n_fit = min(self.fit_rows, len(X) // 2)
         
         print("Scaling features...")
-        X_scaled = self.scaler.fit_transform(X)
+        X_fit = self.scaler.fit_transform(X[order[:n_fit]])
+        X_held_out = self.scaler.transform(X[order[n_fit:]])
         
-        print("Fitting Isolation Forest model...")
-        self.model.fit(X_scaled)
+        print(f"Fitting Gaussian mixture on {n_fit} flows...")
+        self.model.fit(X_fit)
+        likelihood = self.model.score_samples(X_held_out)
+        self.threshold = float(np.quantile(likelihood, self.contamination))
+        self.score_scale = max(float(np.median(likelihood)) - self.threshold, 1e-6)
         self.is_trained = True
         print("Training complete.")
 
@@ -76,17 +92,16 @@ class AnomalyDetector:
         
         Returns:
             predictions: numpy array of 1 (normal) or -1 (anomaly)
-            scores: numpy array of anomaly scores (lower/more negative means more anomalous)
+            scores: numpy array from -0.5 to 0.5 (negative means anomalous)
         """
         if not self.is_trained:
             raise ValueError("Model is not trained. Load a model or train first.")
             
-        X = self.clean_data(df)
-        X_scaled = self.scaler.transform(X)
+        X_scaled = self.scaler.transform(self.clean_data(df).to_numpy())
         
-        predictions = self.model.predict(X_scaled)
-        # Isolation Forest decision_function returns anomaly scores (negative are anomalies, positive are normal)
-        scores = self.model.decision_function(X_scaled)
+        margin = self.model.score_samples(X_scaled) - self.threshold
+        predictions = np.where(margin < 0, -1, 1)
+        scores = 0.5 * np.tanh(margin / self.score_scale)
         
         return predictions, scores
 
@@ -94,20 +109,23 @@ class AnomalyDetector:
         """Saves model and scaler to the specified directory."""
         os.makedirs(directory, exist_ok=True)
         joblib.dump(self.scaler, os.path.join(directory, 'scaler.joblib'))
-        joblib.dump(self.model, os.path.join(directory, 'isolation_forest.joblib'))
-        joblib.dump(self.is_trained, os.path.join(directory, 'metadata.joblib'))
+        joblib.dump(self.model, os.path.join(directory, 'gaussian_mixture.joblib'))
+        joblib.dump({'threshold': self.threshold, 'score_scale': self.score_scale}, os.path.join(directory, 'metadata.joblib'))
         print(f"Model saved successfully to {directory}")
 
     def load(self, directory):
         """Loads model and scaler from the specified directory."""
         scaler_path = os.path.join(directory, 'scaler.joblib')
-        model_path = os.path.join(directory, 'isolation_forest.joblib')
+        model_path = os.path.join(directory, 'gaussian_mixture.joblib')
         meta_path = os.path.join(directory, 'metadata.joblib')
         
-        if not (os.path.exists(scaler_path) and os.path.exists(model_path)):
-            raise FileNotFoundError(f"Model files not found in {directory}")
+        if not (os.path.exists(scaler_path) and os.path.exists(model_path) and os.path.exists(meta_path)):
+            raise FileNotFoundError(f"Model files not found in {directory}. Run train.py first.")
             
         self.scaler = joblib.load(scaler_path)
         self.model = joblib.load(model_path)
-        self.is_trained = joblib.load(meta_path) if os.path.exists(meta_path) else True
+        metadata = joblib.load(meta_path)
+        self.threshold = metadata['threshold']
+        self.score_scale = metadata['score_scale']
+        self.is_trained = True
         print(f"Model loaded successfully from {directory}")
