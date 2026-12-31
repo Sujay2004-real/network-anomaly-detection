@@ -1,5 +1,7 @@
 # Network Traffic Anomaly Detection using Machine Learning
 
+<img src="docs/images/banner.svg" width="100%" alt="A scatter of points cut by random lines. The red outlier is alone after 4 cuts; a normal point takes 13.">
+
 A machine learning-powered intrusion detection system (IDS) proof of concept. The system learns normal network behavior using unsupervised machine learning (Isolation Forest) on baseline benign network flows, and detects common anomalies (such as Port Scanning and DDoS attacks) in real-time.
 
 ## Features
